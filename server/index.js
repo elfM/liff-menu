@@ -27,9 +27,11 @@ app.use((req, res, next) => {
 
 // 1. 代理 LINE API（/v2/bot 转发到 api.line.me）
 // 不解析 body，由代理中间件按需读取并转发（支持 JSON 与二进制图片）
-app.use('/v2/bot', express.raw({ type: () => true }), async (req, res) => {
+app.use('/v2/bot', express.raw({ type: () => true, limit: '1mb' }), async (req, res) => {
   const path = req.originalUrl.slice('/v2/bot'.length) || '/'
-  const url = `${LINE_ORIGIN}/v2/bot${path}`
+  const isMenuImage = /^\/richmenu\/[^/?]+\/content$/.test(req.path)
+  const origin = isMenuImage ? 'https://api-data.line.me' : LINE_ORIGIN
+  const url = `${origin}/v2/bot${path}`
   const auth = req.headers.authorization
 
   if (!auth) {

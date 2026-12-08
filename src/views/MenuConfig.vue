@@ -18,7 +18,7 @@
       <p class="token-hint">所有 Rich Menu 接口的请求头将使用此处输入的 Token</p>
     </section>
 
-    <div class="panels">
+    <div class="panels" :inert="running">
       <section class="panel panel-available">
         <h2>LINE 菜单方法</h2>
         <VueDraggable
@@ -29,7 +29,8 @@
           class="drag-list-wrap drag-list"
           ghost-class="ghost"
           chosen-class="chosen"
-          @clone="onClone"
+          @start="addingMethod = true"
+          @end="addingMethod = false"
         >
           <div
             v-for="item in availableMethods"
@@ -45,10 +46,20 @@
       </section>
 
       <section class="panel panel-menu">
+        <VueDraggable
+          v-show="addingMethod"
+          :model-value="[]"
+          :group="methodDropGroup"
+          :sort="false"
+          :empty-insert-threshold="0"
+          class="append-drop-zone"
+          @update:model-value="insertMethods(menuItems.length, $event)"
+        />
         <h2>执行顺序（按此顺序同步执行）</h2>
+        <p class="footer-hint">发布时依次拖入「创建 Rich Menu」和「上传 Rich Menu 图片」。创建前会自动校验；需要切换默认菜单时，再拖入「设为默认 Rich Menu」。</p>
         <VueDraggable
           v-model="menuItems"
-          group="menu"
+          :group="{ name: 'steps', pull: false, put: false }"
           :animation="150"
           class="drag-list-wrap drag-list"
           ghost-class="ghost"
@@ -59,14 +70,29 @@
             :key="item.menuId"
             class="drag-item"
           >
+            <VueDraggable
+              v-if="index > 0"
+              v-show="addingMethod"
+              :model-value="[]"
+              :group="methodDropGroup"
+              :sort="false"
+              :empty-insert-threshold="0"
+              class="between-drop-zone"
+              @update:model-value="insertMethods(index, $event)"
+            />
             <span class="order">{{ index + 1 }}</span>
             <div class="info">
               <span class="name">{{ item.name }}</span>
               <!-- 创建 Rich Menu：需输入 body JSON -->
-              <div v-if="item.actionKey === 'createRichMenu'" class="item-params">
-                <label class="param-label">Body (JSON)</label>
+              <div v-if="item.actionKey === 'createRichMenu' || item.actionKey === 'validateRichMenu'" class="item-params">
+                <label class="param-label">菜单 JSON 文件
+                  <input type="file" accept=".json,application/json" @change="importMenuFile($event, item.menuId)" />
+                </label>
+                <span v-if="reading[item.menuId]">读取中…</span>
+                <span v-else>{{ menuSummary(item.menuId) }}</span>
+                <label class="param-label" :for="item.menuId">菜单配置（可编辑）</label>
                 <textarea
-                  v-model="createRichMenuBodyByMenuId[item.menuId]"
+                  :id="item.menuId" :disabled="reading[item.menuId]" v-model="createRichMenuBodyByMenuId[item.menuId]"
                   class="param-textarea"
                   placeholder='{"size":{"width":2500,"height":1686},"selected":false,"name":"菜单","chatBarText":"打开","areas":[]}'
                   rows="6"
@@ -78,7 +104,7 @@
                   v-model="richMenuIdByMenuId[item.menuId]"
                   type="text"
                   class="param-input"
-                  placeholder="Rich Menu ID"
+                  placeholder="留空使用前面最近一次创建的菜单 ID"
                 />
                 <label class="file-label">
                   <input
@@ -90,6 +116,7 @@
                   <span class="file-label-text">{{ imageFileByMenuId[item.menuId]?.name || '选择图片 (JPEG/PNG)' }}</span>
                 </label>
               </div>
+              <small v-else-if="item.actionKey === 'setDefaultRichMenu'">使用最近一次上传成功的菜单，切换前会显示目标 ID。</small>
             </div>
             <button
               type="button"
@@ -106,7 +133,7 @@
 
     <footer class="footer">
       <button type="button" class="btn" @click="copyConfig">复制配置 JSON</button>
-      <button type="button" class="btn btn-run" :disabled="!hasToken || running" @click="runSequence">
+      <button type="button" class="btn btn-run" :disabled="!hasToken || running || menuItems.some(item => reading[item.menuId])" @click="runSequence">
         {{ running ? '执行中…' : '按顺序执行' }}
       </button>
       <button type="button" class="btn btn-secondary" @click="downloadLog">下载完整日志</button>
@@ -142,6 +169,8 @@ import type { RichMenuRequestBody } from '@/core'
 import {
   createRichMenuConfig,
   createRichMenu,
+  validateRichMenu,
+  setDefaultRichMenu,
   getRichMenuList,
   getRichMenuAliasList,
   getRichMenu,
@@ -210,6 +239,63 @@ const imageFileByMenuId = ref<Record<string, File>>({})
 /** 上传 Rich Menu 图片：按 menuId 存储用户输入的 richMenuId */
 const richMenuIdByMenuId = ref<Record<string, string>>({})
 
+const reading = ref<Record<string, boolean>>({})
+const fileErrors = ref<Record<string, string>>({})
+const pendingFiles = new Map<string, File>()
+
+async function importMenuFile(event: Event, id: string) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  pendingFiles.set(id, file)
+  reading.value[id] = true
+  createRichMenuBodyByMenuId.value[id] = ''
+  fileErrors.value[id] = ''
+  try {
+    const content = await file.text()
+    if (pendingFiles.get(id) === file) createRichMenuBodyByMenuId.value[id] = content
+  } catch {
+    if (pendingFiles.get(id) === file) fileErrors.value[id] = '读取文件失败，请重新选择'
+  } finally {
+    if (pendingFiles.get(id) === file) {
+      reading.value[id] = false
+      pendingFiles.delete(id)
+    }
+  }
+}
+
+function parseMenu(id: string): RichMenuRequestBody {
+  const raw = createRichMenuBodyByMenuId.value[id]?.trim()
+  if (!raw) throw new Error(fileErrors.value[id] || '请选择 JSON 文件或填写菜单配置')
+  let body
+  try {
+    body = JSON.parse(raw)
+  } catch (error) {
+    throw new Error('JSON 格式错误：' + String(error))
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('菜单必须是 JSON 对象')
+  for (const field of ['name', 'chatBarText']) {
+    if (typeof body[field] !== 'string' || !body[field].trim()) throw new Error('请填写 ' + field)
+  }
+  for (const field of ['width', 'height']) {
+    const value = body.size?.[field]
+    if (!Number.isInteger(value) || value <= 0) throw new Error('size.' + field + ' 必须为正整数')
+  }
+  if (typeof body.selected !== 'boolean') throw new Error('selected 必须为布尔值')
+  if (!Array.isArray(body.areas)) throw new Error('areas 必须为数组')
+  return body
+}
+
+function menuSummary(id: string) {
+  if (!createRichMenuBodyByMenuId.value[id]) return fileErrors.value[id] || ''
+  try {
+    const body = parseMenu(id)
+    return body.name + ' · ' + body.areas.length + ' 个点击区域'
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
 function init() {
   try {
     availableMethods.value = Array.isArray(defaultMenuMethods) ? [...defaultMenuMethods] : []
@@ -236,9 +322,12 @@ function cloneMethod(el: MenuMethod): MenuItem {
   return newItem
 }
 
-function onClone(event: any) {
-  console.log(event)
-  console.log('menu', menuItems)
+const addingMethod = ref(false)
+
+const methodDropGroup = { name: 'menu', pull: false, put: true }
+
+function insertMethods(index: number, methods: MenuItem[]) {
+  menuItems.value.splice(index, 0, ...methods)
 }
 
 /** 从执行任务中删除指定项 */
@@ -287,28 +376,68 @@ async function runSequence() {
   running.value = true
   runLogs.value = []
 
+  let hasCreate = false
+  let hasImage = false
+  for (const [index, item] of items.entries()) {
+    try {
+      if (item.actionKey === 'createRichMenu' || item.actionKey === 'validateRichMenu') {
+        parseMenu(item.menuId)
+        if (item.actionKey === 'createRichMenu') {
+          hasCreate = true
+          hasImage = false
+        }
+      }
+      if (item.actionKey === 'setRichMenuImage') {
+        if (!hasCreate && !richMenuIdByMenuId.value[item.menuId]?.trim()) {
+          throw new Error('请将创建步骤移到上传前，或填写已有菜单 ID')
+        }
+        const file = imageFileByMenuId.value[item.menuId]
+        if (!file || !['image/jpeg', 'image/png'].includes(file.type)) throw new Error('请选择 JPEG 或 PNG 图片')
+        if (file.size > 1024 * 1024) throw new Error('菜单图片不能超过 1 MB')
+        hasImage = true
+      }
+      if (item.actionKey === 'setDefaultRichMenu' && !hasImage) {
+        throw new Error('请将设置默认菜单步骤放在上传图片之后')
+      }
+    } catch (error) {
+      const message = '第 ' + (index + 1) + ' 步：' + (error instanceof Error ? error.message : String(error))
+      runLogs.value.push({ time: formatLogTime(), name: item.name, actionKey: item.actionKey, success: false, message })
+      running.value = false
+      return
+    }
+  }
+
   const config = createRichMenuConfig(token)
 
+  let createdId = ''
+  let uploadedId = ''
   for (const item of items) {
     const time = formatLogTime()
     try {
-      const extra = item as MenuItem & { richMenuId?: string; userId?: string; richMenuAliasId?: string }
+      const extra = item as MenuItem & { richMenuId?: string; richMenuAliasId?: string }
       switch (item.actionKey) {
+        case 'validateRichMenu':
         case 'createRichMenu': {
-          const bodyStr = createRichMenuBodyByMenuId.value[item.menuId]?.trim()
-          if (!bodyStr) {
-            runLogs.value.push({ time, name: item.name, actionKey: item.actionKey, success: false, message: '需填写 Body JSON' })
-            break
-          }
-          try {
-            const body = JSON.parse(bodyStr) as RichMenuRequestBody
-            const result = await createRichMenu(config, body)
-            apiLogger.info(item.actionKey, '创建成功', result)
-            runLogs.value.push({ time, name: item.name, actionKey: item.actionKey, success: true, message: `richMenuId: ${result.richMenuId}`, detail: JSON.stringify(result, null, 2) })
-          } catch (parseErr) {
-            const msg = parseErr instanceof Error ? parseErr.message : String(parseErr)
-            runLogs.value.push({ time, name: item.name, actionKey: item.actionKey, success: false, message: msg.startsWith('Unexpected') ? 'JSON 格式错误' : msg })
-          }
+          const body = parseMenu(item.menuId)
+          await validateRichMenu(config, body)
+          const validated = 'LINE 校验通过：' + body.name
+          apiLogger.info('validateRichMenu', validated)
+          runLogs.value.push({ time, name: '校验菜单', actionKey: 'validateRichMenu', success: true, message: validated })
+          if (item.actionKey === 'validateRichMenu') break
+          const result = await createRichMenu(config, body)
+          if (!result.richMenuId) throw new Error('LINE 未返回菜单 ID，请查询菜单列表后再继续')
+          createdId = result.richMenuId
+          uploadedId = ''
+          apiLogger.info(item.actionKey, '创建成功', result)
+          runLogs.value.push({ time, name: item.name, actionKey: item.actionKey, success: true, message: '已创建：' + createdId })
+          break
+        }
+        case 'setDefaultRichMenu': {
+          if (!uploadedId) throw new Error('请先在当前流程上传菜单图片')
+          if (!window.confirm('将此菜单设为默认菜单？\n' + uploadedId)) throw new Error('已取消设置默认菜单，流程已停止')
+          await setDefaultRichMenu(config, uploadedId)
+          apiLogger.info(item.actionKey, '已设为默认菜单', { richMenuId: uploadedId })
+          runLogs.value.push({ time, name: item.name, actionKey: item.actionKey, success: true, message: '已设为默认菜单：' + uploadedId })
           break
         }
         case 'getRichMenuList': {
@@ -380,7 +509,7 @@ async function runSequence() {
           break
         }
         case 'setRichMenuImage': {
-          const richMenuId = richMenuIdByMenuId.value[item.menuId]?.trim() || extra.richMenuId
+          const richMenuId = richMenuIdByMenuId.value[item.menuId]?.trim() || createdId
           const imageFile = imageFileByMenuId.value[item.menuId]
           if (!richMenuId) {
             runLogs.value.push({ time, name: item.name, actionKey: item.actionKey, success: false, message: '需配置 Rich Menu ID' })
@@ -391,6 +520,7 @@ async function runSequence() {
             break
           }
           await setRichMenuImage(config, richMenuId, imageFile)
+          uploadedId = richMenuId
           apiLogger.info(item.actionKey, `已上传图片: ${richMenuId}`, { fileName: imageFile.name })
           runLogs.value.push({ time, name: item.name, actionKey: item.actionKey, success: true, message: `已上传图片至 ${richMenuId}`, detail: imageFile.name })
           break
@@ -413,6 +543,7 @@ async function runSequence() {
         detail: err instanceof Error ? err.stack : undefined,
       })
     }
+    if (runLogs.value[runLogs.value.length - 1]?.success === false) break
   }
   running.value = false
 }
@@ -504,6 +635,50 @@ init()
   border-radius: 8px;
   padding: 1rem;
   background: #fafafa;
+}
+
+.panel-menu {
+  position: relative;
+}
+
+.append-drop-zone {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 2px dashed #05a64a;
+  border-radius: inherit;
+  background: rgba(6, 199, 85, 0.05);
+}
+
+.panel-menu .drag-item {
+  position: relative;
+}
+
+.between-drop-zone {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  top: calc(-0.25rem - 9px);
+  height: 18px;
+  display: grid;
+  align-items: center;
+}
+
+.between-drop-zone::after {
+  content: '';
+  height: 2px;
+  background: #05a64a;
+  pointer-events: none;
+}
+
+.between-drop-zone :deep(.drag-item) {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.append-drop-zone :deep(.drag-item) {
+  opacity: 0;
 }
 
 .panel h2 {

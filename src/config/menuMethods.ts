@@ -66,55 +66,6 @@ export const defaultMenuMethods: MenuMethod[] = [
     description: 'DELETE /v2/bot/user/all/richmenu',
     actionKey: 'cancelDefaultRichMenu',
   },
-  // ---------- Per-user rich menu ----------
-  {
-    id: 'linkRichMenuToUser',
-    name: '为用户绑定 Rich Menu',
-    description: 'POST /v2/bot/user/[userId]/richmenu/[richMenuId]',
-    actionKey: 'linkRichMenuToUser',
-  },
-  {
-    id: 'bulkLinkRichMenu',
-    name: '批量绑定 Rich Menu',
-    description: 'POST /v2/bot/richmenu/bulk/link',
-    actionKey: 'bulkLinkRichMenu',
-  },
-  {
-    id: 'getRichMenuIdOfUser',
-    name: '获取用户当前 Rich Menu ID',
-    description: 'GET /v2/bot/user/[userId]/richmenu',
-    actionKey: 'getRichMenuIdOfUser',
-  },
-  {
-    id: 'unlinkRichMenuFromUser',
-    name: '解除用户 Rich Menu',
-    description: 'DELETE /v2/bot/user/[userId]/richmenu',
-    actionKey: 'unlinkRichMenuFromUser',
-  },
-  {
-    id: 'bulkUnlinkRichMenu',
-    name: '批量解除 Rich Menu',
-    description: 'POST /v2/bot/richmenu/bulk/unlink',
-    actionKey: 'bulkUnlinkRichMenu',
-  },
-  {
-    id: 'richMenuBatch',
-    name: 'Rich Menu 批量操作',
-    description: 'POST /v2/bot/richmenu/batch',
-    actionKey: 'richMenuBatch',
-  },
-  {
-    id: 'getRichMenuBatchProgress',
-    name: '查询批量操作进度',
-    description: 'GET /v2/bot/richmenu/progress/batch',
-    actionKey: 'getRichMenuBatchProgress',
-  },
-  {
-    id: 'validateRichMenuBatch',
-    name: '校验批量操作请求',
-    description: 'POST /v2/bot/richmenu/validate/batch',
-    actionKey: 'validateRichMenuBatch',
-  },
   // ---------- Rich menu alias ----------
   {
     id: 'createRichMenuAlias',
